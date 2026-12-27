@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Our Little Christmas Tree</title>
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: #050608;
+            color: #f7f1e8;
+            text-align: center;
+            font-family: Georgia, serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 22px 12px 30px;
+        }
+
+        h1 {
+            margin: 5px 0 8px;
+            font-size: clamp(23px, 4vw, 32px);
+            font-weight: normal;
+        }
+
+        p {
+            margin: 0 0 8px;
+            color: #d5c9bd;
+            font-size: 15px;
+        }
+
+        canvas {
+            display: block;
+            width: min(805px, 96vw);
+            height: auto;
+            aspect-ratio: 1 / 1;
+            margin: 10px auto 14px;
+            background: #000;
+        }
+
+        button {
+            border: 1px solid #b68b54;
+            border-radius: 999px;
+            background: #17120e;
+            color: #f7e6c8;
+            padding: 10px 19px;
+            font: 15px Georgia, serif;
+            cursor: pointer;
+        }
+
+        button:hover { background: #2a1e14; }
+        button:focus-visible { outline: 2px solid #f2c879; outline-offset: 3px; }
+
+        .hint {
+            margin-top: 11px;
+            color: #8e8984;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Unser kleiner Weihnachtsbaum 🎄</h1>
+    <p>Ein kleiner Weihnachtszauber, nur für dich, mein Schatzi ❤️</p>
+
+    <canvas id="tree" width="805" height="805" aria-label="An animated 3D Christmas tree with falling snow"></canvas>
+
+    <button id="replay" type="button">Watch it grow again ✨</button>
+    <div class="hint">A little Christmas magic, made just for you.</div>
+
+    <script>
+        const canvas = document.getElementById("tree");
+        const ctx = canvas.getContext("2d");
+
+        const W = canvas.width;
+        const H = canvas.height;
+
+        // Cuadrícula de caracteres
+const CW = 5;
+const CH = 7;
+
+const COLS = Math.floor(W / CW);
+const ROWS = Math.floor(H / CH);
+const CELL_COUNT = COLS * ROWS;
+
+// Almacenar el punto más cercano de cada celda
+const cellDepth = new Float32Array(CELL_COUNT);
+const cellParticle = new Int32Array(CELL_COUNT);
+const occupiedCells = [];
+
+        // Dimensiones y cámara: conservan la geometría del programa Python.
+        const TREE_H = 2.5;
+        const TREE_R = 1.15;
+        const BASE_Y = -1.2;
+        const TIERS = 5;
+        const CAM_DIST = 9;
+        const FOCAL = 2250 * 805 / 900;
+        const TILT = 0.22;
+        const symbols = "01#$%&*+=@";
+
+        // Tiempos de construcción (segundos desde el inicio).
+        const TREE_START = 0.4;
+        const TREE_DURATION = 2.8;
+        const GARLAND_START = 3.4;
+        const STAR_START = 4.2;
+        const BAUBLES_START = 4.6;
+        const GIFTS_START = 5.4;
+        const GIFT_INTERVAL = 0.48;
+        const GIFT_BUILD_DURATION = 0.4;
+
+        // Generador pseudoaleatorio: la escena será igual en cada reproducción.
+        let seed = 7;
+        function random() {
+            seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+            return seed / 4294967296;
+        }
+
+        function treeRadius(h) {
+            const frac = (h * TIERS) % 1;
+            return TREE_R * (1 - h) * (0.62 + 0.38 * (1 - frac));
+        }
+
+        // Todas las partículas 3D se almacenan aquí.
+        const particles = [];
+
+        function addParticle(x, y, z, color, appearAt, glyph) {
+            particles.push({
+                x, y, z,
+                color,
+                appearAt,
+                glyph: glyph || symbols[Math.floor(random() * symbols.length)]
+            });
+        }
+
+        // 1. Suelo nevado: aparece durante los primeros 0,4 segundos.
+        for (let i = 0; i < 4200; i++) {
+            const r = 1.8 * Math.sqrt(random());
+            const a = random() * Math.PI * 2;
+            const x = r * Math.cos(a);
+            const z = r * Math.sin(a);
+            const shade = Math.floor(190 + random() * 60);
+            const color = `rgb(${Math.floor(shade * 0.85)}, ${Math.floor(shade * 0.93)}, ${shade})`;
+            addParticle(x, BASE_Y - 0.02, z, color, (r / 1.8) * 0.4, ".");
+        }
+
+        // 2. Tronco: se construye junto con el suelo.
+        for (let i = 0; i < 320; i++) {
+            const a = random() * Math.PI * 2;
+            const y = BASE_Y + random() * 0.3;
+            const r = 0.13 * Math.sqrt(random());
+            addParticle(
+                r * Math.cos(a), y, r * Math.sin(a),
+                "rgb(110, 70, 40)",
+                0.04 + random() * 0.32,
+                "#"
+            );
+        }
+
+        // 3. Cuerpo del árbol: los puntos aparecen desde abajo hacia arriba.
+        // Se usan 16.000 puntos como equilibrio entre densidad y fluidez en navegador.
+        for (let i = 0; i < 16000; i++) {
+            const h = Math.pow(random(), 0.85);
+            const a = random() * Math.PI * 2;
+            const r = treeRadius(h) * (1 - Math.pow(random(), 3) * 0.85);
+            const x = r * Math.cos(a);
+            const y = BASE_Y + h * TREE_H;
+            const z = r * Math.sin(a);
+            const k = random();
+            const color = `rgb(${Math.floor(15 + 35 * k)}, ${Math.floor(105 + 125 * k)}, ${Math.floor(25 + 40 * k)})`;
+            const appearAt = TREE_START + h * TREE_DURATION + random() * 0.2;
+            addParticle(x, y, z, color, appearAt);
+        }
+
+        // 4. Guirnalda roja: se enrolla progresivamente alrededor del árbol.
+        const GARLAND_POINTS = 2600;
+        for (let i = 0; i < GARLAND_POINTS; i++) {
+            const h = 0.07 + (i / (GARLAND_POINTS - 1)) * 0.83;
+            const a = h * 5.5 * Math.PI * 2;
+            const r = treeRadius(h) * 1.04;
+            const colorVariation = 0.8 + random() * 0.2;
+            const red = Math.floor(230 * colorVariation);
+            const green = Math.floor(45 * colorVariation);
+            const blue = Math.floor(50 * colorVariation);
+            const appearAt = GARLAND_START + (h - 0.07) * 2.2;
+            addParticle(
+                r * Math.cos(a),
+                BASE_Y + h * TREE_H + (random() - 0.5) * 0.018,
+                r * Math.sin(a),
+                `rgb(${red}, ${green}, ${blue})`,
+                appearAt
+            );
+        }
+
+        // 5. Estrella: nube de caracteres con forma de estrella de cinco puntas.
+        const STAR_POINTS = 800;
+        const starY = BASE_Y + TREE_H + 0.13;
+        let starCreated = 0;
+        while (starCreated < STAR_POINTS) {
+            const x = random() * 2 - 1;
+            const y = random() * 2 - 1;
+            const angle = Math.atan2(y, x);
+            const radius = Math.hypot(x, y);
+            const d = Math.abs((((angle - Math.PI / 2 + Math.PI / 5) % (2 * Math.PI / 5)) + (2 * Math.PI / 5)) % (2 * Math.PI / 5) - Math.PI / 5);
+            const maxRadius = 1 + (0.42 - 1) * d / (Math.PI / 5);
+
+            if (radius <= maxRadius) {
+                addParticle(
+                    x * 0.19,
+                    starY + y * 0.19,
+                    (random() - 0.5) * 0.08,
+                    "rgb(255, 215, 80)",
+                    STAR_START + random() * 0.25
+                );
+                starCreated++;
+            }
+        }
+
+        // 6. Esferas: cada esfera está formada por muchos puntos 3D.
+        const baubleColors = [
+            "rgb(230, 45, 50)", "rgb(255, 205, 70)",
+            "rgb(70, 130, 255)", "rgb(255, 125, 190)",
+            "rgb(255, 150, 40)", "rgb(170, 90, 230)"
+        ];
+
+        for (let i = 0; i < 20; i++) {
+            const h = 0.08 + random() * 0.77;
+            const a = random() * Math.PI * 2;
+            const r = treeRadius(h) * 0.97;
+            const center = {
+                x: r * Math.cos(a),
+                y: BASE_Y + h * TREE_H - 0.03,
+                z: r * Math.sin(a)
+            };
+            const color = baubleColors[i % baubleColors.length];
+            const appearAt = BAUBLES_START + i * 0.12;
+
+            for (let j = 0; j < 110; j++) {
+                const u = random() * 2 - 1;
+                const theta = random() * Math.PI * 2;
+                const side = Math.sqrt(1 - u * u);
+                const radius = 0.1;
+                addParticle(
+                    center.x + radius * side * Math.cos(theta),
+                    center.y + radius * u,
+                    center.z + radius * side * Math.sin(theta),
+                    color,
+                    appearAt + random() * 0.08
+                );
+            }
+        }
+
+        // Utilidad para generar puntos sobre las seis caras de una caja.
+        function boxSurface(size, count) {
+            const [sx, sy, sz] = size;
+            const areas = [sy * sz, sy * sz, sx * sz, sx * sz, sx * sy, sx * sy];
+            const totalArea = areas.reduce((sum, value) => sum + value, 0);
+            const points = [];
+
+            for (let i = 0; i < count; i++) {
+                let pick = random() * totalArea;
+                let face = 0;
+                for (; face < areas.length - 1; face++) {
+                    pick -= areas[face];
+                    if (pick <= 0) break;
+                }
+
+                const p = [
+                    (random() - 0.5) * sx,
+                    (random() - 0.5) * sy,
+                    (random() - 0.5) * sz
+                ];
+                const normal = [0, 0, 0];
+                const axis = Math.floor(face / 2);
+                const sign = face % 2 === 1 ? 1 : -1;
+                const dimensions = [sx, sy, sz];
+                p[axis] = sign * dimensions[axis] / 2;
+                normal[axis] = sign;
+                points.push({ p, normal });
+            }
+            return points;
+        }
+
+        // Rotación local de los regalos alrededor de su eje vertical.
+        function rotateYPoint(point, angle) {
+            const c = Math.cos(angle);
+            const s = Math.sin(angle);
+            return {
+                x: point.x * c + point.z * s,
+                y: point.y,
+                z: -point.x * s + point.z * c
+            };
+        }
+
+        // Esferas pequeñas para los moños de los regalos.
+        function addBowLoop(center, radius, count, color, appearAt, yaw, base) {
+            for (let i = 0; i < count; i++) {
+                const u = random() * 2 - 1;
+                const theta = random() * Math.PI * 2;
+                const side = Math.sqrt(1 - u * u);
+                const local = {
+                    x: center.x + radius * side * Math.cos(theta),
+                    y: center.y + radius * u,
+                    z: center.z + radius * side * Math.sin(theta)
+                };
+                const rotated = rotateYPoint(local, yaw);
+                addParticle(
+                    rotated.x + base.x,
+                    rotated.y + base.y,
+                    rotated.z + base.z,
+                    color,
+                    appearAt + random() * 0.12
+                );
+            }
+        }
+
+        // Los seis regalos conservan los colores, tamaños y posiciones del original.
+        const GIFTS = [
+            [200, 1.20, [0.55, 0.42, 0.50], 25, [150, 100, 210], [255, 205, 70]],
+            [250, 1.05, [0.42, 0.55, 0.42], -15, [60, 170, 90], [230, 45, 50]],
+            [320, 1.30, [0.60, 0.40, 0.50], 40, [230, 45, 50], [255, 205, 70]],
+            [10, 1.20, [0.45, 0.35, 0.45], 10, [60, 100, 230], [230, 45, 50]],
+            [80, 1.25, [0.50, 0.45, 0.50], -30, [235, 120, 40], [255, 205, 70]],
+            [140, 1.10, [0.38, 0.30, 0.38], 20, [230, 45, 50], [255, 205, 70]]
+        ];
+
+        GIFTS.forEach((gift, index) => {
+            const [degrees, distance, size, yawDegrees, boxColor, ribbonColor] = gift;
+            const a = degrees * Math.PI / 180;
+            const yaw = yawDegrees * Math.PI / 180;
+            const [sx, sy, sz] = size;
+            const base = {
+                x: distance * Math.cos(a),
+                y: BASE_Y + sy / 2,
+                z: distance * Math.sin(a)
+            };
+            const start = GIFTS_START + index * GIFT_INTERVAL;
+            const points = boxSurface(size, 700);
+            const ribbonWidth = 0.06 * (sx + sz);
+
+            for (const item of points) {
+                const [x, y, z] = item.p;
+                const normal = item.normal;
+                const isRibbon =
+                    (Math.abs(x) < ribbonWidth && normal[0] === 0) ||
+                    (Math.abs(z) < ribbonWidth && normal[2] === 0);
+                const chosenColor = isRibbon ? ribbonColor : boxColor;
+                const variation = 0.85 + random() * 0.25;
+                const color = `rgb(${Math.floor(chosenColor[0] * variation)}, ${Math.floor(chosenColor[1] * variation)}, ${Math.floor(chosenColor[2] * variation)})`;
+                const rotated = rotateYPoint({ x, y, z }, yaw);
+                const verticalProgress = (y / sy) + 0.5;
+                const appearAt = start + verticalProgress * GIFT_BUILD_DURATION + (isRibbon ? 0.12 : 0);
+
+                addParticle(
+                    rotated.x + base.x,
+                    rotated.y + base.y,
+                    rotated.z + base.z,
+                    color,
+                    appearAt
+                );
+            }
+
+            // Dos lazos y un centro pequeño forman el moño.
+            const bowTime = start + GIFT_BUILD_DURATION + 0.08;
+            addBowLoop({ x: -0.07, y: sy / 2 + 0.035, z: 0 }, 0.055, 45, `rgb(${ribbonColor.join(",")})`, bowTime, yaw, base);
+            addBowLoop({ x: 0.07, y: sy / 2 + 0.035, z: 0 }, 0.055, 45, `rgb(${ribbonColor.join(",")})`, bowTime, yaw, base);
+            addBowLoop({ x: 0, y: sy / 2 + 0.045, z: 0 }, 0.035, 30, `rgb(${ribbonColor.join(",")})`, bowTime + 0.04, yaw, base);
+        });
+
+        // Proyección 3D: rotación de toda la escena y perspectiva de cámara.
+        function project(x, y, z, rotation) {
+            const ca = Math.cos(rotation);
+            const sa = Math.sin(rotation);
+            const rx = x * ca + z * sa;
+            const rz = -x * sa + z * ca;
+
+            const c = Math.cos(TILT);
+            const s = Math.sin(TILT);
+            const yy = y * c - rz * s;
+            const zz = y * s + rz * c;
+            const k = FOCAL / (CAM_DIST - zz);
+
+            return {
+                x: W / 2 + rx * k,
+                y: H / 2 - yy * k,
+                z: zz
+            };
+        }
+
+        // Nieve: se mueve continuamente incluso después de terminar la construcción.
+        const snow = [];
+        function resetSnow() {
+            snow.length = 0;
+            for (let i = 0; i < 380; i++) {
+                snow.push({
+                    x: random() * 6 - 3,
+                    y: BASE_Y + random() * 3.6,
+                    z: random() * 6 - 3,
+                    speed: 0.25 + random() * 0.45,
+                    phase: random() * Math.PI * 2
+                });
+            }
+        }
+        resetSnow();
+
+        // Estado de animación.
+        let startTime = null;
+        let lastFrameTime = 0;
+        let rotation = 0;
+        let lastDrawTime = 0;
+        const FRAME_INTERVAL = 1000 / 24; // objetivo: 30 FPS para cuidar el rendimiento, lo cambie a 24 para mejorar la fluidez en navegadores lentos
+
+        function drawScene(elapsed, timestamp, dt) {
+            ctx.fillStyle = "black";
+            ctx.fillRect(0, 0, W, H);
+
+            // Proyectar únicamente las partículas cuyo momento de aparición ya llegó.
+            const visible = [];
+            // Reiniciar la cuadrícula
+cellDepth.fill(-Infinity);
+cellParticle.fill(-1);
+occupiedCells.length = 0;
+
+// Proyectar las partículas visibles
+for (let i = 0; i < particles.length; i++) {
+
+    const particle = particles[i];
+
+    // Respetar la construcción progresiva
+    if (elapsed < particle.appearAt) {
+        continue;
+    }
+
+    const screen = project(
+        particle.x,
+        particle.y,
+        particle.z,
+        rotation
+    );
+
+    // Calcular la celda correspondiente
+    const cx = Math.floor(screen.x / CW);
+    const cy = Math.floor(screen.y / CH);
+
+    // Ignorar partículas fuera de pantalla
+    if (
+        cx < 0 || cx >= COLS ||
+        cy < 0 || cy >= ROWS
+    ) {
+        continue;
+    }
+
+    const cell = cy * COLS + cx;
+
+    // Registrar una celda nueva
+    if (cellParticle[cell] === -1) {
+        occupiedCells.push(cell);
+    }
+
+    // Conservar únicamente la partícula más cercana
+    if (screen.z > cellDepth[cell]) {
+
+        cellDepth[cell] = screen.z;
+        cellParticle[cell] = i;
+
+    }
+}
+
+// Dibujar un único carácter por celda ocupada
+ctx.font = "7px monospace";
+ctx.textAlign = "center";
+ctx.textBaseline = "middle";
+
+for (const cell of occupiedCells) {
+
+    const index = cellParticle[cell];
+
+    if (index === -1) {
+        continue;
+    }
+
+    const particle = particles[index];
+
+    const cx = cell % COLS;
+    const cy = Math.floor(cell / COLS);
+
+    const x = cx * CW + CW / 2;
+    const y = cy * CH + CH / 2;
+
+    ctx.fillStyle = particle.color;
+    ctx.fillText(particle.glyph, x, y);
+}
+            // Actualizar y dibujar copos por encima de la escena.
+            for (const flake of snow) {
+                flake.y -= flake.speed * dt;
+                flake.x += Math.sin(timestamp * 0.0013 + flake.phase) * 0.15 * dt;
+
+                if (flake.y < BASE_Y) {
+                    flake.y = 2.4;
+                    flake.x = random() * 6 - 3;
+                }
+
+                const p = project(flake.x, flake.y, flake.z, rotation);
+                if (p.x >= 0 && p.x < W && p.y >= 0 && p.y < H) {
+                    ctx.fillStyle = "rgba(255,255,255,0.9)";
+                    ctx.fillRect(p.x, p.y, 2, 2);
+                }
+            }
+        }
+
+        function animate(timestamp) {
+            if (startTime === null) {
+                startTime = timestamp;
+                lastFrameTime = timestamp;
+                lastDrawTime = timestamp;
+            }
+
+            // Limitar el dibujo a unos 30 FPS; la animación sigue usando tiempo real.
+            if (timestamp - lastDrawTime >= FRAME_INTERVAL) {
+                const dt = Math.min((timestamp - lastFrameTime) / 1000, 0.05);
+                const elapsed = (timestamp - startTime) / 1000;
+                lastFrameTime = timestamp;
+                lastDrawTime = timestamp;
+
+                rotation += dt * 0.5;
+                drawScene(elapsed, timestamp, dt);
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        document.getElementById("replay").addEventListener("click", () => {
+            startTime = null;
+            lastFrameTime = 0;
+            lastDrawTime = 0;
+            rotation = 0;
+            resetSnow();
+        });
+
+        requestAnimationFrame(animate);
+    </script>
+</body>
+</html>
